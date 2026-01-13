@@ -74,15 +74,12 @@ public class BleConfig {
     public static final UUID ADB_AUTHORIZATION_INSTRUCTION_UUID = UUID.fromString("6E450002-B5A3-F393-E0A9-E50E24DCCA9E"); // WRITE
     public static final UUID ADB_AUTHORIZATION_STATUS_UUID = UUID.fromString("6E450003-B5A3-F393-E0A9-E50E24DCCA9E"); // READ,NOTIFY
 
-
     /**
-     * test
+     * CS
      */
-    public static final UUID SERVICE_UUID = UUID.fromString("10000000-0000-0000-0000-000000000000");
-    public static final UUID UUID_CHAR_WRITE = UUID.fromString("12000000-0000-0000-0000-000000000000");
-    public static final UUID UUID_CHAR_READ_NOTIFY = UUID.fromString("11000000-0000-0000-0000-000000000000");
-    public static final UUID UUID_DESC_NOTIFY = UUID.fromString("11100000-0000-0000-0000-000000000000");
-
+    public static final UUID GATT_DEVICE_CUSTOM_UUID = UUID.fromString("0000180A-0000-1000-8000-00805F9B34FB");
+    public static final UUID RX_CHAR_UUID = UUID.fromString("00002A01-0000-1000-8000-00805F9B34FB");
+    public static final UUID TX_CHAR_UUID = UUID.fromString("00002A00-0000-1000-8000-00805F9B34FB");
 
 
     public static final UUID UUID_GAP_Service = UUID.fromString("0000180B-0000-1000-8000-00805F9B34FB");

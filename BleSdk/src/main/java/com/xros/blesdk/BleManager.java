@@ -25,12 +25,9 @@ import androidx.core.app.ActivityCompat;
 
 import com.xros.blesdk.callback.BleCallback;
 import com.xros.blesdk.callback.MessageCallback;
-import com.xros.blesdk.packet.PacketConfig;
 import com.xros.blesdk.packet.PacketReceiver;
-import com.xros.blesdk.packet.PacketReceiverManager;
 import com.xros.blesdk.packet.PacketSender;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -52,6 +49,8 @@ public class BleManager {
 
     private Map<UUID, BluetoothGattService> serviceMap = new HashMap<>();
     private Map<UUID, BluetoothGattCharacteristic> characteristicMap = new HashMap<>();
+
+    private PacketReceiver packetReceiver = new PacketReceiver();
 
     // 设备连接状态
     private enum ConnectionState {
@@ -112,8 +111,8 @@ public class BleManager {
             for (UUID uuid : serviceUuids) {
                 Log.d(TAG, "startScan: uuid: " + uuid);
                 ScanFilter filter = new ScanFilter.Builder()
-                        .setServiceUuid(new ParcelUuid(uuid))
-//                        .setManufacturerData(0x076e, new byte[]{})
+//                        .setServiceUuid(new ParcelUuid(uuid))
+                        .setManufacturerData(0x076e, new byte[]{})
                         .build();
                 filters.add(filter);
             }
@@ -168,12 +167,15 @@ public class BleManager {
         // 连接设备前进行停止扫描蓝牙
         stopScan();
 
+        BluetoothDevice device = bluetoothAdapter.getRemoteDevice(deviceAddress);
         if (connectionState != ConnectionState.DISCONNECTED) {
             Log.d(TAG, "connectDevice: 已连接，不重复连接");
+            if (bleCallback != null) {
+                bleCallback.onConnected(device);
+            }
             return;
         }
 
-        BluetoothDevice device = bluetoothAdapter.getRemoteDevice(deviceAddress);
         if (device == null) {
             if (bleCallback != null) {
                 bleCallback.onConnectionFailed(null, -1);
@@ -206,7 +208,7 @@ public class BleManager {
     }
 
     // 发送消息
-    public void writeData(UUID charUuid, int mid, int sid, byte ack, byte[] data, boolean isNeedSplit) {
+    public void writeData(UUID charUuid, int msgId, int reserved, byte ack, byte[] data) {
         // 写入数据成功会回调->onCharacteristicWrite()
         if (bluetoothGatt == null || connectionState != ConnectionState.CONNECTED) {
             return;
@@ -218,29 +220,13 @@ public class BleManager {
             return;
         }
 
-        // 将data进行判断是否需要进行分包发送
-        List<byte[]> packets = packetSender(mid, sid, ack, data, isNeedSplit);
-        Log.d(TAG, "writeData: 生成包数" + packets.size());
-
-        for (int i = 0; i < packets.size(); i++) {
-            byte[] packData = packets.get(i);
-            Log.d(TAG, "writeData: packData: " + Arrays.toString(packData));
-            characteristic.setValue(packData); //单次最多20个字节
-            if (ActivityCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                return;
-            }
-            bluetoothGatt.writeCharacteristic(characteristic);
-            if (messageCallback != null) {
-                int progress = (i + 1) * 100 / packets.size();
-                messageCallback.onMessageSendProgress(charUuid, progress, packets.size());
-            }
-            // 添加延迟，避免发送过快
-            try {
-                Thread.sleep(10);
-            } catch (InterruptedException e) {
-                e.printStackTrace();
-            }
+        // 处理写入数据
+        byte[] packData = PacketSender.packDataDownlink(data, msgId, reserved, ack);
+        characteristic.setValue(packData);
+        if (ActivityCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            return;
         }
+        bluetoothGatt.writeCharacteristic(characteristic);
 
         if (messageCallback != null) {
             messageCallback.onMessageSendComplete(charUuid, true);
@@ -279,17 +265,6 @@ public class BleManager {
         }
     }
 
-    // 申请MTU
-    public boolean requestMTU(int size) {
-        if (ActivityCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            return false;
-        }
-        if (bluetoothGatt == null) {
-            return false;
-        }
-        return bluetoothGatt.requestMtu(size);
-    }
-
     // GATT回调
     private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
         @Override
@@ -310,13 +285,6 @@ public class BleManager {
                 if (bleCallback != null) {
                     bleCallback.onDisconnected(gatt.getDevice());
                 }
-
-                // 自动重连
-//                if (config.isAutoReconnect()) {
-//                    new Handler().postDelayed(() -> {
-//                        connectDevice(gatt.getDevice().getAddress());
-//                    }, 2000);
-//                }
             }
         }
 
@@ -338,9 +306,9 @@ public class BleManager {
                     }
                 }
 
-                // 发现服务成功，进行申请MTU
-                requestMTU(512);
-
+                if (bleCallback != null) {
+                    bleCallback.onServicesDiscovered(gatt,status);
+                }
             }
         }
 
@@ -358,21 +326,16 @@ public class BleManager {
                 return;
             }
 
-//            Log.i(TAG, String.format("onCharacteristicChanged: %s, %s, %s, %s", gatt.getDevice().getName(),
-//                    gatt.getDevice().getAddress(), charUuid, valueStr));
-//            Log.i(TAG, "Notification: Characteristic[" + charUuid + "]:\n" + valueStr);
-
-            // TODO 服务端发送数据后，客户端在此响应，那么就进行数据组包
-//            byte[] result = processIncomingPacket(data);
-            byte[] result = packetReceiverManager.processPacket(data);
+            // 接收数据处理
+            byte[] result = packetReceiver.processPacket(data);
+            int msgId = packetReceiver.getMsgId();
 
             if (result != null) {
 //                String received = new String(result, java.nio.charset.StandardCharsets.UTF_8);
                 Log.d(TAG, "onCharacteristicChanged, result.length: " + result.length);
 
-
                 if (messageCallback != null) {
-                    messageCallback.onMessageReceived(serviceUuid, charUuid, result);
+                    messageCallback.onMessageReceived(serviceUuid, charUuid, msgId, result);
                 }
             }
 
@@ -407,6 +370,7 @@ public class BleManager {
             if (ActivityCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                 return;
             }
+
             String valueStr = new String(characteristic.getValue());
             byte[] valueBytes = characteristic.getValue();
             Log.d(TAG, "Raw bytes: " + Arrays.toString(valueBytes));
@@ -435,9 +399,10 @@ public class BleManager {
                 return;
             }
 
-            // TODO 客户端读取服务端的数据，那么就进行数据组包
-//            byte[] completeData = processIncomingPacket(data);
-            byte[] result = packetReceiverManager.processPacket(data);
+            // 接收数据处理
+            byte[] result = packetReceiver.processPacket(data);
+            int msgId = packetReceiver.getMsgId();
+
             Log.d(TAG, "onCharacteristicRead: === process data: " + Arrays.toString(result));
 
             if (result != null) {
@@ -449,7 +414,7 @@ public class BleManager {
                 Log.i(TAG, "Read the Characteristic[" + charUuid + "]:\n" + received);
 
                 if (messageCallback != null) {
-                    messageCallback.onMessageReceived(serviceUuid, charUuid, result);
+                    messageCallback.onMessageReceived(serviceUuid, charUuid, msgId, result);
                 }
             }
 
@@ -459,43 +424,6 @@ public class BleManager {
             }
         }
     };
-
-    /**
-     * 数据分包
-     */
-    private List<byte[]> packetSender(int mid, int sid, byte ack, byte[] data, boolean isNeedSplit) {
-        int mtu = bleConfig.getMtuSize();
-        Log.d(TAG, "writeData===============: mtu: " + mtu);
-        PacketConfig.setNeedSplit(isNeedSplit);
-        List<byte[]> packets = PacketSender.packData(data, mid, sid, mtu, ack);
-        return packets;
-    }
-
-    /**
-     * 数据组包
-     */
-    private PacketReceiverManager packetReceiverManager = new PacketReceiverManager();
-
-
-    /*// 添加成员变量
-    private PacketReceiver packetReceiver = null;
-    private byte[] processIncomingPacket(byte[] data) {
-        if (packetReceiver == null) {
-            packetReceiver = new PacketReceiver();
-            Log.d(TAG, "开始新的传输会话");
-        }
-
-        // 组包处理
-        PacketConfig.setNeedSplit(true);
-        byte[] processData = packetReceiver.processPacket(data);
-
-        // 如果返回完整数据，重置接收器
-        if (processData != null) {
-            Log.d(TAG, "组包完成，总大小: " + processData.length + " 字节");
-            packetReceiver = null;
-        }
-        return processData;
-    }*/
 
     // 设置回调
     public void setBleCallback(BleCallback callback) {

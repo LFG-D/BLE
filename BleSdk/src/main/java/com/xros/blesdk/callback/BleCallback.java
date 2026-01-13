@@ -1,6 +1,7 @@
 package com.xros.blesdk.callback;
 
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
 import android.bluetooth.le.ScanResult;
 
 import java.util.UUID;
@@ -10,6 +11,7 @@ public interface BleCallback {
     void onScanFailed(int errorCode);
     void onConnected(BluetoothDevice device);
     void onDisconnected(BluetoothDevice device);
+    void onServicesDiscovered(BluetoothGatt bluetoothGatt, int status);
     void onMtuChanged(int mtu);
     void onConnectionFailed(BluetoothDevice device, int error);
     void onCharacteristicChanged(UUID serviceUuid, UUID charUuid, byte[] data);

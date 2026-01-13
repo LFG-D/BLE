@@ -1,30 +1,26 @@
 package com.xros.bledemo;
 
-import static com.xros.blesdk.BleConfig.DEVICE_INFO_SERVICE_UUID;
-import static com.xros.blesdk.BleConfig.SERVICE_UUID;
-import static com.xros.blesdk.BleConfig.UUID_CHAR_READ_NOTIFY;
-import static com.xros.blesdk.BleConfig.UUID_CHAR_WRITE;
-import static com.xros.blesdk.BleConfig.UUID_Char_Write_Device_Name;
-import static com.xros.blesdk.BleConfig.UUID_DESC_NOTIFY;
-import static com.xros.blesdk.BleConfig.UUID_GAP_Service;
-import static com.xros.blesdk.BleConfig.scanTimeout;
+import static com.xros.blesdk.BleConfig.GATT_DEVICE_CUSTOM_UUID;
+import static com.xros.blesdk.BleConfig.RX_CHAR_UUID;
+import static com.xros.blesdk.BleConfig.TX_CHAR_UUID;
+import static com.xros.blesdk.packet.PacketConfig.ACK_REQUEST;
+import static com.xros.blesdk.packet.PacketConfig.ACK_RESPONSE;
 
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
 import android.bluetooth.le.ScanResult;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Bundle;
-import android.text.TextUtils;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
-import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -34,12 +30,9 @@ import com.xros.blesdk.BleDevice;
 import com.xros.blesdk.BleManager;
 import com.xros.blesdk.callback.BleCallback;
 import com.xros.blesdk.callback.MessageCallback;
-import com.xros.blesdk.packet.PacketConfig;
-import com.xros.blesdk.packet.PacketSender;
-import com.xros.blesdk.packet.ProtocolTest;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
@@ -54,20 +47,15 @@ public class MainActivity extends AppCompatActivity {
     private List<BleDevice> deviceList = new ArrayList<>();
     private DeviceListAdapter deviceListAdapter;
     private BleDevice selectedDevice;
-    private EditText writeDataEditText;
-    private TextView outputDataTextView;
+    private TextView msgTextView;
+    private boolean isConnected = false;
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_main);
-        context = this;
-
+    private void init() {
+        msgTextView = findViewById(R.id.tv_msg);
         listViewDevices = findViewById(R.id.listView_devices);
+
         deviceListAdapter = new DeviceListAdapter(this, deviceList);
         listViewDevices.setAdapter(deviceListAdapter);
-
-        outputDataTextView = findViewById(R.id.output_data);
 
         // 设置列表项点击事件
         listViewDevices.setOnItemClickListener((parent, view, position, id) -> {
@@ -75,17 +63,28 @@ public class MainActivity extends AppCompatActivity {
             String deviceName = selectedDevice.getName();
             String deviceAddr = selectedDevice.getAddress();
 
-            Toast.makeText(MainActivity.this,
-                    "选中设备: " + deviceName + "\n地址: " + deviceAddr,
-                    Toast.LENGTH_SHORT).show();
+            msgTextView.setText(String.format("选中设备: %s\n地址: %s", deviceName, deviceAddr));
 
             // 高亮显示选中的设备
             deviceListAdapter.setSelectedPosition(position);
             deviceListAdapter.notifyDataSetChanged();
         });
 
-        // 初始化BLE管理器
         bleManager = BleManager.getInstance(this);
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+        context = this;
+
+        init();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
 
         // 设置回调
         bleManager.setBleCallback(new BleCallback() {
@@ -103,14 +102,13 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     updateDeviceList(new BleDevice(deviceName, deviceAddress, rssi, result));
                 });
-
             }
 
             @Override
             public void onScanFailed(int errorCode) {
                 Log.e(TAG, "扫描失败, 错误码: " + errorCode);
                 runOnUiThread(() -> {
-                    Toast.makeText(MainActivity.this, "扫描失败: " + errorCode, Toast.LENGTH_SHORT).show();
+                    msgTextView.setText(new StringBuilder().append("扫描失败: ").append(errorCode).toString());
                 });
             }
 
@@ -120,9 +118,32 @@ public class MainActivity extends AppCompatActivity {
                     return;
                 }
                 Log.d(TAG, "连接成功: " + device.getName());
+                isConnected = true;
+
                 runOnUiThread(() -> {
-                    Toast.makeText(MainActivity.this, "已连接到: " + device.getName(), Toast.LENGTH_SHORT).show();
+                    msgTextView.setText(new StringBuilder().append("已连接到: ").append(device.getName()).toString());
                 });
+            }
+
+            @Override
+            public void onServicesDiscovered(BluetoothGatt bluetoothGatt, int status) {
+                if (ActivityCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                    return;
+                }
+                Log.d(TAG, "发现服务: " + bluetoothGatt.getDevice().getName() + " status：" + status);
+
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    // 申请MTU
+                    bluetoothGatt.requestMtu(512);
+
+                    /*// 服务发现成功设置通知
+                    if (selectedDevice != null) {
+                        Log.d(TAG, "onConnected: selectedDevice != null");
+                        bleManager.setCharacteristicNotification(RX_CHAR_UUID, TX_CHAR_UUID, true);
+                    } else {
+                        Log.d(TAG, "onConnected: selectedDevice == null");
+                    }*/
+                }
             }
 
             @Override
@@ -132,9 +153,8 @@ public class MainActivity extends AppCompatActivity {
                 }
                 Log.d(TAG, "设备断开连接: " + device.getName());
                 runOnUiThread(() -> {
-                    Toast.makeText(MainActivity.this, "设备已断开", Toast.LENGTH_SHORT).show();
+                    msgTextView.setText("设备已断开");
                 });
-
             }
 
             @Override
@@ -148,16 +168,15 @@ public class MainActivity extends AppCompatActivity {
                     return;
                 }
                 Log.e(TAG, "连接失败: " + device.getName() + ", 错误码: " + error);
+                isConnected = false;
                 runOnUiThread(() -> {
-                    Toast.makeText(MainActivity.this, "连接失败", Toast.LENGTH_SHORT).show();
+                    msgTextView.setText("连接失败");
                 });
 
             }
 
             @Override
             public void onCharacteristicChanged(UUID serviceUuid, UUID charUuid, byte[] data) {
-                String message = new String(data);
-//                Log.d(TAG, "onCharacteristicChanged message: " + message);
             }
 
             @Override
@@ -170,7 +189,7 @@ public class MainActivity extends AppCompatActivity {
                 if (success) {
                     String message = new String(data);
                     Log.d(TAG, "读取成功: " + message);
-                    outputDataTextView.setText(message);
+//                    outputDataTextView.setText(message);
                 } else {
                     Log.e(TAG, "读取失败");
                 }
@@ -179,38 +198,38 @@ public class MainActivity extends AppCompatActivity {
 
         bleManager.setMessageCallback(new MessageCallback() {
             @Override
-            public void onMessageReceived(UUID serviceUuid, UUID charUuid, byte[] completeData) {
-                String message = new String(completeData, StandardCharsets.UTF_8);
-                Log.d(TAG, "onMessageReceived: 收到消息，长度: " + completeData.length + " 字节");
+            public void onMessageReceived(UUID serviceUuid, UUID charUuid, int msgId, byte[] completeData) {
 
-                // TODO 验证消息一致性
-                if (message.contains("=== 消息类型1")) {
-                    Log.d(TAG, "onMessageReceived: ✓ 收到文本消息");
-                } else if (message.contains("\"messageType\": \"JSON_DATA\"")) {
-                    Log.d(TAG, "onMessageReceived: ✓ 收到JSON消息");
-                }
+                runOnUiThread(() -> {
+                    Log.d(TAG, "onMessageReceived: 收到消息，长度: " + completeData.length + " 字节");
+                    Log.d(TAG, "onMessageReceived: completeData: " + Arrays.toString(completeData));
+                    int statusCode = -1;
+                    if (charUuid.equals(RX_CHAR_UUID)) {
+                        if (msgId == 0x01) {
+                            // 登录功能
+                            if (completeData.length == 1) {
+                                statusCode = completeData[0] & 0xFF; // 将byte转为无符号int
+                            }
 
-                // 1. 生成与服务器相同的测试数据
-                /*StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < 1000; i++) {
-                    sb.append("Message ").append(i).append(": This is a test for split transmission.\n");
-                }
-                String expectedMessage = sb.toString();
-                byte[] expectedData = expectedMessage.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                            if (statusCode == 0x00) {
+                                // 已登录
+                                msgTextView.setText("已登录");
+                                Intent intent = new Intent(MainActivity.this, TestActivity.class);
+                                startActivity(intent);
 
-                // 2. 比较数据
-                boolean isMatch = compareData(completeData, expectedData);
+                            } else if (statusCode == 0x01) {
+                                // 登录成功
+                                msgTextView.setText("登录成功");
+                                Intent intent = new Intent(MainActivity.this, TestActivity.class);
+                                startActivity(intent);
 
-                String message2 = new String(completeData, java.nio.charset.StandardCharsets.UTF_8);
-                Log.d(TAG, "onMessageReceived message length: " + message2.length());
-                Log.d(TAG, "completeData.length: " + completeData.length + " 字节");
-                Log.d(TAG, "数据验证结果: " + (isMatch ? "✓ 匹配成功" : "✗ 匹配失败"));
-
-                if (!isMatch) {
-                    Log.w(TAG, "数据不匹配！");
-                    Log.w(TAG, "期望长度: " + expectedData.length + "，实际长度: " + completeData.length);
-                }*/
-
+                            } else if (statusCode == 0x02) {
+                                // 未登录
+                                msgTextView.setText("登录失败");
+                            }
+                        }
+                    }
+                });
             }
 
             @Override
@@ -231,15 +250,16 @@ public class MainActivity extends AppCompatActivity {
             deviceListAdapter.notifyDataSetChanged();
             selectedDevice = null;
 
-            bleManager.startScan(new UUID[]{SERVICE_UUID}, 0);
-//            bleManager.startScan(null, scanTimeout);
+            bleManager.startScan(new UUID[]{GATT_DEVICE_CUSTOM_UUID}, 0);
+//            bleManager.startScan(null, 0);
+            msgTextView.setText("正在扫描");
 
         });
 
         // 停止扫描
         findViewById(com.xros.bledemo.R.id.btn_stop_scan).setOnClickListener(v -> {
             bleManager.stopScan();
-            Toast.makeText(MainActivity.this, "停止扫描", Toast.LENGTH_SHORT).show();
+            msgTextView.setText("扫描已停止");
         });
 
         // 连接设备
@@ -247,74 +267,49 @@ public class MainActivity extends AppCompatActivity {
             if (selectedDevice != null) {
                 deviceAddress = selectedDevice.getAddress();
                 bleManager.connectDevice(deviceAddress);
-                Toast.makeText(MainActivity.this, "正在连接: " + selectedDevice.getName(), Toast.LENGTH_SHORT).show();
+
+                msgTextView.setText(new StringBuilder().append("正在连接: ").append(selectedDevice.getName()).toString());
             } else {
-                Toast.makeText(MainActivity.this, "请先在列表中选择一个设备", Toast.LENGTH_SHORT).show();
+                msgTextView.setText("请先在扫描列表中选择一个设备");
             }
         });
 
-        // 发送消息
-        writeDataEditText = findViewById(com.xros.bledemo.R.id.input_data);
-        findViewById(com.xros.bledemo.R.id.btn_write).setOnClickListener(v -> {
-            if (selectedDevice != null) {
-                String writeText = writeDataEditText.getText().toString();
-                byte[] bytes = writeText.getBytes();
-                if (TextUtils.isEmpty(writeDataEditText.getText())) {
-                    Toast.makeText(MainActivity.this, "The test number cannot be empty", Toast.LENGTH_SHORT).show();
-                }else if (bytes.length > 20) {
-                    Toast.makeText(MainActivity.this, "Write bytes must not be larger than 20", Toast.LENGTH_SHORT).show();
-                } else {
-                    int mid = 0x01;
-                    int sid = 0x01;
-                    byte ack = PacketConfig.ACK_REQUEST;
-                    boolean isNeedSplit = true;
-                    bleManager.writeData(UUID_CHAR_WRITE, mid, sid, ack, bytes, isNeedSplit);
+        // 登录设备
+        findViewById(R.id.btn_login).setOnClickListener(v -> {
+            if (!isConnected) {
+                msgTextView.setText("请先连接蓝牙");
+            } else {
+                // 设置通知
+                if (selectedDevice != null) {
+                    Log.d(TAG, "onConnected: selectedDevice != null");
+                    bleManager.setCharacteristicNotification(RX_CHAR_UUID, TX_CHAR_UUID, true);
                 }
-            } else {
-                Toast.makeText(MainActivity.this, "请先连接设备", Toast.LENGTH_SHORT).show();
-            }
-        });
 
-        // 读取消息
-        findViewById(com.xros.bledemo.R.id.btn_read).setOnClickListener(v -> {
-            if (selectedDevice != null) {
-                bleManager.readCharacteristic(UUID_CHAR_READ_NOTIFY);
-            } else {
-                Toast.makeText(MainActivity.this, "请先连接设备", Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        // 设置通知
-        findViewById(com.xros.bledemo.R.id.btn_notify).setOnClickListener(v -> {
-            if (selectedDevice != null) {
-                bleManager.setCharacteristicNotification(UUID_CHAR_READ_NOTIFY, UUID_DESC_NOTIFY, true);
-            } else {
-                Toast.makeText(MainActivity.this, "请先连接设备", Toast.LENGTH_SHORT).show();
+                int msgId = 0x01;
+                int reserved = -1;
+                byte ack = ACK_REQUEST;
+                byte[] bytes = new byte[2];
+                bytes[0] = 0x10;
+                bytes[1] = 0x01;
+                bleManager.writeData(TX_CHAR_UUID, msgId, reserved, ack, bytes);
             }
         });
 
         findViewById(com.xros.bledemo.R.id.btn_disconnect).setOnClickListener(v -> {
             bleManager.disconnect();
-        });
-
-        findViewById(com.xros.bledemo.R.id.btn_test).setOnClickListener(v -> {
-            ProtocolTest.main();
+            isConnected = false;
+            msgTextView.setText("连接断开");
         });
     }
 
-    private boolean compareData(byte[] actual, byte[] expected) {
-        if (actual == null || expected == null) return false;
-        if (actual.length != expected.length) return false;
-
-        for (int i = 0; i < actual.length; i++) {
-            if (actual[i] != expected[i]) {
-                Log.w(TAG, "数据不匹配，位置: " + i +
-                        "，期望: " + (expected[i] & 0xFF) +
-                        "，实际: " + (actual[i] & 0xFF));
-                return false;
-            }
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // Activity不可见时移除回调
+        if (bleManager != null) {
+            bleManager.setMessageCallback(null);
+            Log.d(TAG, "MainActivity移除回调");
         }
-        return true;
     }
 
     @Override
