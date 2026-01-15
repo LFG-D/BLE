@@ -1,5 +1,6 @@
 package com.xros.blesdk;
 
+import android.Manifest;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
@@ -20,6 +21,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
 import android.util.Log;
+import android.util.SparseArray;
 
 import androidx.core.app.ActivityCompat;
 
@@ -140,8 +142,40 @@ public class BleManager {
         @Override
         public void onScanResult(int callbackType, ScanResult result) {
             super.onScanResult(callbackType, result);
+            BluetoothDevice bluetoothDevice = result.getDevice();
+            if (bluetoothDevice == null) {
+                return;
+            }
+
+            if (ActivityCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+            String deviceName = bluetoothDevice.getName();
+
+            if (deviceName == null) {
+                // 获取制造商特定数据
+                SparseArray<byte[]> manufacturerSpecificData = null;
+                if (result.getScanRecord() != null) {
+                    manufacturerSpecificData = result.getScanRecord().getManufacturerSpecificData();
+                }
+                if (manufacturerSpecificData != null && manufacturerSpecificData.size() > 0) {
+                    int key = manufacturerSpecificData.keyAt(0);
+                    byte[] data = manufacturerSpecificData.get(key);
+
+                    if (data != null && data.length > 6) {
+                        byte[] manufacturerBytes = new byte[data.length - 6];
+                        System.arraycopy(data, 6, manufacturerBytes, 0, data.length - 6);
+                        String manufacturerName = new String(manufacturerBytes, StandardCharsets.UTF_8);
+                        // 如果制造商名称不为空，使用它作为设备名称；如果不是WQ设备，可能存在乱码问题，需要应用额外处理
+                        if (manufacturerName != null && !manufacturerName.trim().isEmpty()) {
+                            deviceName = manufacturerName;
+                        }
+                    }
+                }
+            }
+
             if (bleCallback != null) {
-                bleCallback.onScanResult(result);
+                bleCallback.onScanResult(result, deviceName);
             }
         }
 

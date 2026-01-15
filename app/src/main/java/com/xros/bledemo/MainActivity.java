@@ -90,11 +90,16 @@ public class MainActivity extends AppCompatActivity {
         // 设置回调
         bleManager.setBleCallback(new BleCallback() {
             @Override
-            public void onScanResult(ScanResult result) {
+            public void onScanResult(ScanResult result, String manufacturerName) {
                 if (ActivityCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                     return;
                 }
-                deviceName = result.getDevice().getName();
+                if (deviceName != null) {
+                    deviceName = result.getDevice().getName();
+                } else {
+                    deviceName = manufacturerName;
+                }
+
                 deviceAddress = result.getDevice().getAddress();
                 int rssi = result.getRssi();
                 Log.d(TAG, "deviceName: " + deviceName + " - " + deviceAddress + " - RSSI: " + rssi);
