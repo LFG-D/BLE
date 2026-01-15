@@ -7,7 +7,7 @@ import android.bluetooth.le.ScanResult;
 import java.util.UUID;
 
 public interface BleCallback {
-    void onScanResult(ScanResult result);
+    void onScanResult(ScanResult result, String manufacturerName);
     void onScanFailed(int errorCode);
     void onConnected(BluetoothDevice device);
     void onDisconnected(BluetoothDevice device);
