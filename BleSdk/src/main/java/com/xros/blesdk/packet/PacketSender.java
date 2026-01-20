@@ -1,5 +1,7 @@
 package com.xros.blesdk.packet;
 
+import static com.xros.blesdk.packet.PacketConfig.CRC16_TABLE;
+
 import java.util.zip.CRC32;
 
 public class PacketSender {
@@ -8,6 +10,8 @@ public class PacketSender {
     // 协议常量
     private static final short HEADER_DOWNLINK = (short) 0xEEFD;  // 下行（手机->眼镜）
     private static final short HEADER_UPLINK = (short) 0xEEFE;    // 上行（眼镜->手机）
+
+    private static long timestamp;
 
     /**
      * 打包数据（下行）
@@ -18,7 +22,8 @@ public class PacketSender {
      * @return 打包后的数据帧
      */
     public static byte[] packDataDownlink(byte[] data, int msgId, int reserved, byte ack) {
-        return packData(data, msgId, reserved, ack, HEADER_DOWNLINK);
+        timestamp = System.nanoTime(); // 使用本地纳秒时间
+        return packData(data, msgId, timestamp, reserved, ack, HEADER_DOWNLINK);
     }
 
     /**
@@ -30,26 +35,27 @@ public class PacketSender {
      * @return 打包后的数据帧
      */
     public static byte[] packDataUplink(byte[] data, int msgId, int reserved, byte ack) {
-        return packData(data, msgId, reserved, ack, HEADER_UPLINK);
+        timestamp = System.nanoTime(); // 使用本地纳秒时间
+        return packData(data, msgId, timestamp, reserved, ack, HEADER_UPLINK);
     }
 
     /**
      * 通用打包数据
      */
-    private static byte[] packData(byte[] data, int msgId, int reserved, byte ack, short header) {
+    public static byte[] packData(byte[] data, int msgId, long timestamp, int reserved, byte ack, short header) {
         if (data == null) {
             data = new byte[0];
         }
 
-        int maxPayloadSize = 512 - 13;
+        int maxPayloadSize = 493; // 协议规定最大493字节
 
-        // 验证数据长度（根据协议，Payload最大499字节）
+        // 验证数据长度
         if (data.length > maxPayloadSize) {
-            throw new IllegalArgumentException("Payload长度超过最大限制(499字节)");
+            throw new IllegalArgumentException("Payload长度超过最大限制(493字节)");
         }
 
         // 计算帧总长度
-        int frameSize = 13 + data.length; // Header2+CRC4+MsgID2+Reserved2+ACK1+PayloadLen2+Payload
+        int frameSize = 19 + data.length; // Header2+CRC2+Timestamp8+MsgID2+Reserved2+ACK1+PayloadLen2+Payload
         byte[] frame = new byte[frameSize];
         int pos = 0;
 
@@ -59,7 +65,12 @@ public class PacketSender {
 
         // CRC 位置（先占位，后面计算）
         int crcPos = pos;
-        pos += 4;
+        pos += 2;
+
+        // Timestamp (8字节) - 大端字节序
+        for (int i = 7; i >= 0; i--) {
+            frame[pos++] = (byte) ((timestamp >> (i * 8)) & 0xFF);
+        }
 
         // MsgID (2字节) - 大端字节序
         frame[pos++] = (byte) ((msgId >> 8) & 0xFF);
@@ -77,16 +88,16 @@ public class PacketSender {
         frame[pos++] = (byte) (data.length & 0xFF);
 
         // Payload
-        System.arraycopy(data, 0, frame, pos, data.length);
+        if (data.length > 0) {
+            System.arraycopy(data, 0, frame, pos, data.length);
+        }
 
-        // 计算CRC32（从MsgID开始到Payload结束）
-        int crcStartPos = 6; // Header2+CRC4=6
+        // 计算CRC16（从Timestamp开始到Payload结束）
+        int crcStartPos = 4; // Header2+CRC2=4，Timestamp开始位置
         int crcLength = frameSize - crcStartPos;
-        long calculatedCRC = calculateCRC32(frame, crcStartPos, crcLength);
+        int calculatedCRC = calculateCRC16(frame, crcStartPos, crcLength);
 
         // 写入CRC16
-        frame[crcPos++] = (byte) ((calculatedCRC >> 24) & 0xFF);
-        frame[crcPos++] = (byte) ((calculatedCRC >> 16) & 0xFF);
         frame[crcPos++] = (byte) ((calculatedCRC >> 8) & 0xFF);
         frame[crcPos] = (byte) (calculatedCRC & 0xFF);
 
@@ -100,5 +111,19 @@ public class PacketSender {
         CRC32 crc32 = new CRC32();
         crc32.update(data, offset, length);
         return crc32.getValue();
+    }
+
+    /**
+     * 计算CRC16
+     */
+    private static int calculateCRC16(byte[] data, int offset, int length) {
+        int crc = 0x0000;
+
+        for (int i = 0; i < length; i++) {
+            int index = ((crc >> 8) & 0xFF) ^ (data[offset + i] & 0xFF);
+            crc = ((crc << 8) & 0xFFFF) ^ CRC16_TABLE[index];
+        }
+
+        return crc & 0xFFFF;
     }
 }

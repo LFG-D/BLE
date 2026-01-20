@@ -74,6 +74,9 @@ public class BleConfig {
     public static final UUID ADB_AUTHORIZATION_INSTRUCTION_UUID = UUID.fromString("6E450002-B5A3-F393-E0A9-E50E24DCCA9E"); // WRITE
     public static final UUID ADB_AUTHORIZATION_STATUS_UUID = UUID.fromString("6E450003-B5A3-F393-E0A9-E50E24DCCA9E"); // READ,NOTIFY
 
+    public static final UUID UUID_GAP_Service = UUID.fromString("0000180B-0000-1000-8000-00805F9B34FB");
+    public static final UUID UUID_Char_Write_Device_Name = UUID.fromString("00002A30-0000-1000-8000-00805F9B34FB");
+
     /**
      * CS
      */
@@ -81,9 +84,12 @@ public class BleConfig {
     public static final UUID RX_CHAR_UUID = UUID.fromString("00002A01-0000-1000-8000-00805F9B34FB");
     public static final UUID TX_CHAR_UUID = UUID.fromString("00002A00-0000-1000-8000-00805F9B34FB");
 
-
-    public static final UUID UUID_GAP_Service = UUID.fromString("0000180B-0000-1000-8000-00805F9B34FB");
-    public static final UUID UUID_Char_Write_Device_Name = UUID.fromString("00002A30-0000-1000-8000-00805F9B34FB");
+    /**
+     * vitrue
+     */
+    public static final UUID VITRUE_SERVICE_UUID = UUID.fromString("00008080-0000-1000-8000-00805f9b34bf");
+    public static final UUID WRITE_NO_RESPONSE_CHAR_UUID = UUID.fromString("00001010-0000-1000-8000-00805f9b34fb");
+    public static final UUID NOTIFY_CHAR_UUID = UUID.fromString("00001011-0000-1000-8000-00805f9b34f");
 
 
     public int getMaxRetryCount() {

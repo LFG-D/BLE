@@ -206,7 +206,7 @@ public class BleManager {
         if (connectionState != ConnectionState.DISCONNECTED) {
             Log.d(TAG, "connectDevice: 已连接，不重复连接");
             if (bleCallback != null) {
-                bleCallback.onConnected(device);
+                bleCallback.onConnectionFailed(null, -2);
             }
             return;
         }

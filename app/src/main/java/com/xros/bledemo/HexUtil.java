@@ -118,4 +118,75 @@ public class HexUtil {
         return HexUtil.formatHexString(new byte[]{data[position]});
     }
 
+    /**
+     * 验证是否为有效的0x开头16进制格式
+     */
+    public static boolean isValidHexFormat(String input) {
+        if (input == null || input.trim().isEmpty()) {
+            return false;
+        }
+
+        String trimmed = input.trim();
+
+        // 必须以0x开头
+        if (!trimmed.toLowerCase().startsWith("0x")) {
+            return false;
+        }
+
+        // 0x后面必须有内容
+        String hexPart = trimmed.substring(2);
+        if (hexPart.isEmpty()) {
+            return false;
+        }
+
+        // 检查长度（最多2位16进制数，对应0-255）
+        if (hexPart.length() > 2) {
+            return false;
+        }
+
+        // 只能包含0-9, A-F, a-f
+        return hexPart.matches("[0-9A-Fa-f]+");
+    }
+
+    /**
+     * 将0x开头的16进制字符串转换为字节
+     */
+    public static byte parseHexStringToByte(String hexString) throws NumberFormatException {
+        if (hexString == null || hexString.trim().isEmpty()) {
+            throw new NumberFormatException("输入为空");
+        }
+
+        String trimmed = hexString.trim().toLowerCase();
+
+        // 必须包含0x前缀
+        if (!trimmed.startsWith("0x")) {
+            throw new NumberFormatException("必须以0x开头");
+        }
+
+        // 提取16进制部分
+        String hexPart = trimmed.substring(2);
+        if (hexPart.isEmpty()) {
+            throw new NumberFormatException("缺少16进制数值");
+        }
+
+        // 检查长度（最多2位16进制数，对应0-255）
+        if (hexPart.length() > 2) {
+            throw new NumberFormatException("16进制数值太长，应为1-2位");
+        }
+
+        try {
+            int value = Integer.parseInt(hexPart, 16);
+
+            // 检查范围（0-255）
+            if (value < 0 || value > 255) {
+                throw new NumberFormatException("数值超出范围 (0x00-0xFF)");
+            }
+
+            return (byte) (value & 0xFF);
+
+        } catch (NumberFormatException e) {
+            throw new NumberFormatException("无效的16进制数值: " + hexPart);
+        }
+    }
+
 }

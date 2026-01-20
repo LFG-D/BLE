@@ -1,5 +1,7 @@
 package com.xros.blesdk.packet;
 
+import static com.xros.blesdk.packet.PacketConfig.CRC16_TABLE;
+
 import android.util.Log;
 
 import java.util.zip.CRC32;
@@ -15,6 +17,8 @@ public class PacketReceiver {
     private byte lastAck = -1;
 
     private int msgId = -1;
+    private long timestamp = -1;
+    private int reserved = 0;
 
     /**
      * 处理接收到的数据包
@@ -22,8 +26,9 @@ public class PacketReceiver {
      * @return 解析出的有效载荷数据，如果解析失败返回null
      */
     public byte[] processPacket(byte[] packet) {
-        if (packet == null || packet.length < 13) { // 最小长度：Header2+CRC4+MsgID2+Reserved2+ACK1+PayloadLen2=13
-            Log.d(TAG, "processPacket: 数据包太短");
+
+        if (packet == null || packet.length < 19) { // 最小长度：Header2+CRC2+Timestamp8+MsgID2+Reserved2+ACK1+PayloadLen2=19
+            Log.d(TAG, "processPacket: 数据包太短，长度=" + (packet != null ? packet.length : 0));
             return null;
         }
 
@@ -35,11 +40,18 @@ public class PacketReceiver {
                 return null;
             }
 
-            // 2. 验证CRC16
-            if (!validateCRC32(packet)) {
+
+            // 2. 验证CRC16（从Timestamp开始到数据包末尾）
+            if (!validateCRC16(packet)) {
                 Log.d(TAG, "processPacket: CRC16验证失败");
                 return null;
             }
+
+            // 验证CRC32
+            /*if (!validateCRC32(packet)) {
+                Log.d(TAG, "processPacket: CRC16验证失败");
+                return null;
+            }*/
 
             // 3. 解析数据包
             return parsePacket(packet);
@@ -48,6 +60,22 @@ public class PacketReceiver {
             Log.d(TAG, "processPacket: 处理数据包时出错: " + e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * 验证CRC16
+     * CRC范围：从Timestamp(偏移量4)开始到数据包末尾
+     */
+    private boolean validateCRC16(byte[] packet) {
+        // 提取接收到的CRC16（第2-3字节，2字节）
+        int receivedCRC = ((packet[2] & 0xFF) << 8) | (packet[3] & 0xFF);
+
+        // 计算CRC16（从Timestamp开始到数据包末尾）
+        int crcStartPos = 4; // Header2+CRC2=4，Timestamp开始位置
+        int crcLength = packet.length - crcStartPos;
+        int calculatedCRC = calculateCRC16(packet, crcStartPos, crcLength);
+
+        return calculatedCRC == receivedCRC;
     }
 
     /**
@@ -80,16 +108,20 @@ public class PacketReceiver {
         // 跳过Header(2字节)
         pos += 2;
 
-        // 跳过CRC(4字节，已验证)
-        pos += 4;
+        // 跳过CRC(2字节，已验证)
+        pos += 2;
+
+        // Timestamp (8字节, uint64_t)
+        timestamp = 0;
+        for (int i = 0; i < 8; i++) {
+            timestamp = (timestamp << 8) | (packet[pos++] & 0xFF);
+        }
 
         // MsgID (2字节)
         msgId = ((packet[pos++] & 0xFF) << 8) | (packet[pos++] & 0xFF);
 
-        Log.d(TAG, "parsePacket: MsgId: " + msgId);
-
         // Reserved (2字节)
-        int reserved = ((packet[pos++] & 0xFF) << 8) | (packet[pos++] & 0xFF);
+        reserved = ((packet[pos++] & 0xFF) << 8) | (packet[pos++] & 0xFF);
 
         // ACK (1字节)
         lastAck = packet[pos++];
@@ -99,15 +131,17 @@ public class PacketReceiver {
 
         // 验证长度
         if (payloadLength > packet.length - pos) {
-            throw new IllegalArgumentException("Payload长度超过实际数据");
+            throw new IllegalArgumentException("Payload长度超过实际数据: expected=" + payloadLength + ", actual=" + (packet.length - pos));
         }
 
-        // Payload
+        // Payload (0-493字节)
         byte[] payload = new byte[payloadLength];
-        System.arraycopy(packet, pos, payload, 0, payloadLength);
+        if (payloadLength > 0) {
+            System.arraycopy(packet, pos, payload, 0, payloadLength);
+        }
 
-        Log.d(TAG, String.format("解析成功: MsgID=0x%04X, Reserved=0x%04X, ACK=0x%02X, Payload长度=%d",
-                msgId, reserved, lastAck & 0xFF, payloadLength));
+        Log.d(TAG, String.format("解析成功: Timestamp=%d, MsgID=0x%04X, Reserved=0x%04X, ACK=0x%02X, Payload长度=%d",
+                timestamp, msgId, reserved, lastAck & 0xFF, payloadLength));
 
         return payload;
     }
@@ -121,6 +155,20 @@ public class PacketReceiver {
         return crc32.getValue();
     }
 
+    /**
+     * 计算CRC16
+     */
+    private static int calculateCRC16(byte[] data, int offset, int length) {
+        int crc = 0x0000;
+
+        for (int i = 0; i < length; i++) {
+            int index = ((crc >> 8) & 0xFF) ^ (data[offset + i] & 0xFF);
+            crc = ((crc << 8) & 0xFFFF) ^ CRC16_TABLE[index];
+        }
+
+        return crc & 0xFFFF;
+    }
+
 
     /**
      * 获取最后接收到的ACK值
@@ -130,9 +178,23 @@ public class PacketReceiver {
     }
 
     /**
-     * 获取msgId
+     * 获取MsgId
      */
     public int getMsgId() {
         return msgId;
+    }
+
+    /**
+     * 获取Timestamp
+     */
+    public long getTimestamp() {
+        return timestamp;
+    }
+
+    /**
+     * 获取Reserved字段
+     */
+    public int getReserved() {
+        return reserved;
     }
 }
